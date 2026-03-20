@@ -50,17 +50,6 @@ export interface QuestionStat {
   created_at: Date;
 }
 
-export interface WeakQuestion {
-  user_id: string;
-  num1: number;
-  num2: number;
-  operation: 'multiplication' | 'division';
-  times_seen: number;
-  times_incorrect: number;
-  accuracy_rate: number;
-  avg_time_taken: number | null;
-}
-
 export interface Group {
   id: string;
   name: string;

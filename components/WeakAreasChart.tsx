@@ -3,13 +3,27 @@
 import { useEffect, useState } from 'react';
 import { Bar } from 'react-chartjs-2';
 
-interface WeakQuestion {
+// Weak = from SRS (short interval); strength = how far along the interval ladder
+interface WeakFactFromSrs {
   num1: number;
   num2: number;
   operation: string;
-  times_seen: number;
-  times_incorrect: number;
-  accuracy_rate: number;
+  interval_days: number;
+  repetitions: number;
+}
+
+const INTERVAL_TO_STRENGTH: Record<number, number> = {
+  1: 15,
+  2: 30,
+  3: 45,
+  4: 60,
+  7: 75,
+  14: 90,
+  30: 100,
+};
+
+function strengthFromInterval(intervalDays: number): number {
+  return INTERVAL_TO_STRENGTH[intervalDays] ?? Math.min(100, intervalDays * 10);
 }
 
 interface WeakAreasChartProps {
@@ -17,13 +31,15 @@ interface WeakAreasChartProps {
 }
 
 export default function WeakAreasChart({ userId }: WeakAreasChartProps) {
-  const [weakQuestions, setWeakQuestions] = useState<WeakQuestion[]>([]);
+  const [weakQuestions, setWeakQuestions] = useState<WeakFactFromSrs[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     async function fetchWeakAreas() {
       try {
-        const response = await fetch('/api/practice/weak-questions');
+        const response = await fetch(
+          `/api/practice/weak-questions?userId=${encodeURIComponent(userId)}`
+        );
         if (response.ok) {
           const data = await response.json();
           setWeakQuestions(data.weakQuestions || []);
@@ -62,7 +78,6 @@ export default function WeakAreasChart({ userId }: WeakAreasChartProps) {
     );
   }
 
-  // Take top 10 weakest questions
   const topWeak = weakQuestions.slice(0, 10);
 
   const chartData = {
@@ -72,16 +87,18 @@ export default function WeakAreasChart({ userId }: WeakAreasChartProps) {
     }),
     datasets: [
       {
-        label: 'Nauwkeurigheid (%)',
-        data: topWeak.map((q) => (q.accuracy_rate * 100).toFixed(1)),
+        label: 'Sterkte (%)',
+        data: topWeak.map((q) => strengthFromInterval(q.interval_days).toFixed(0)),
         backgroundColor: topWeak.map((q) => {
-          if (q.accuracy_rate < 0.5) return 'rgba(239, 68, 68, 0.5)';
-          if (q.accuracy_rate < 0.75) return 'rgba(251, 191, 36, 0.5)';
+          const s = strengthFromInterval(q.interval_days);
+          if (s < 40) return 'rgba(239, 68, 68, 0.5)';
+          if (s < 70) return 'rgba(251, 191, 36, 0.5)';
           return 'rgba(34, 197, 94, 0.5)';
         }),
         borderColor: topWeak.map((q) => {
-          if (q.accuracy_rate < 0.5) return 'rgb(239, 68, 68)';
-          if (q.accuracy_rate < 0.75) return 'rgb(251, 191, 36)';
+          const s = strengthFromInterval(q.interval_days);
+          if (s < 40) return 'rgb(239, 68, 68)';
+          if (s < 70) return 'rgb(251, 191, 36)';
           return 'rgb(34, 197, 94)';
         }),
         borderWidth: 2,
@@ -108,8 +125,8 @@ export default function WeakAreasChart({ userId }: WeakAreasChartProps) {
             const index = context.dataIndex;
             const q = topWeak[index];
             return [
-              `Gezien: ${q.times_seen}×`,
-              `Fout: ${q.times_incorrect}×`,
+              `Interval: ${q.interval_days} dag${q.interval_days !== 1 ? 'en' : ''}`,
+              `Repetities: ${q.repetitions}`,
             ];
           },
         },
@@ -121,8 +138,8 @@ export default function WeakAreasChart({ userId }: WeakAreasChartProps) {
         max: 100,
         ticks: {
           color: '#9ca3af',
-          callback: function (value: any) {
-            return value + '%';
+          callback: function (value: number | string) {
+            return typeof value === 'number' ? value + '%' : value;
           },
         },
         grid: {

@@ -1,5 +1,5 @@
 import { sql } from './client';
-import type { User, GameSession, UserStats, QuestionStat, WeakQuestion, Group, Test, TestAttempt } from './client';
+import type { User, GameSession, UserStats, QuestionStat, Group, Test, TestAttempt } from './client';
 import { getTodayString, toLocalDateString, daysDiff } from '@/lib/date-utils';
 import type { Question } from '@/lib/game/engine';
 import bcrypt from 'bcryptjs';
@@ -320,37 +320,6 @@ export async function saveQuestionStats(
   }
 }
 
-export async function getUserWeakQuestions(userId: string, limit: number = 20): Promise<WeakQuestion[]> {
-  const result = await sql`
-    SELECT 
-      user_id,
-      num1,
-      num2,
-      operation,
-      COUNT(*) as times_seen,
-      SUM(CASE WHEN is_correct THEN 0 ELSE 1 END) as times_incorrect,
-      AVG(CASE WHEN is_correct THEN 1.0 ELSE 0.0 END) as accuracy_rate,
-      AVG(time_taken) as avg_time_taken
-    FROM question_stats
-    WHERE user_id = ${userId}
-    GROUP BY user_id, num1, num2, operation
-    HAVING COUNT(*) >= 2
-    ORDER BY accuracy_rate ASC, times_incorrect DESC
-    LIMIT ${limit}
-  `;
-  
-  return result.map((row: any) => ({
-    user_id: row.user_id,
-    num1: parseInt(row.num1),
-    num2: parseInt(row.num2),
-    operation: row.operation,
-    times_seen: parseInt(row.times_seen),
-    times_incorrect: parseInt(row.times_incorrect),
-    accuracy_rate: parseFloat(row.accuracy_rate),
-    avg_time_taken: row.avg_time_taken ? parseFloat(row.avg_time_taken) : null,
-  }));
-}
-
 export async function getQuestionStats(
   userId: string,
   num1: number,
@@ -417,6 +386,35 @@ export async function getDueCount(userId: string): Promise<number> {
       AND next_review_date <= CURRENT_DATE
   `;
   return result.length > 0 ? parseInt((result[0] as any).cnt) : 0;
+}
+
+// Weak = facts still at short SRS interval (single source: SRS only)
+const WEAK_INTERVAL_MAX_DAYS = 4;
+
+export interface WeakFactFromSrs {
+  num1: number;
+  num2: number;
+  operation: 'multiplication' | 'division';
+  interval_days: number;
+  repetitions: number;
+}
+
+export async function getWeakFactsFromSrs(userId: string, limit: number = 20): Promise<WeakFactFromSrs[]> {
+  const result = await sql`
+    SELECT num1, num2, operation, interval_days, repetitions
+    FROM spaced_repetition_schedule
+    WHERE user_id = ${userId}
+      AND interval_days <= ${WEAK_INTERVAL_MAX_DAYS}
+    ORDER BY interval_days ASC, next_review_date ASC
+    LIMIT ${limit}
+  `;
+  return result.map((row: any) => ({
+    num1: parseInt(row.num1),
+    num2: parseInt(row.num2),
+    operation: row.operation,
+    interval_days: parseInt(row.interval_days),
+    repetitions: parseInt(row.repetitions),
+  }));
 }
 
 export async function updateSrsOnAnswer(

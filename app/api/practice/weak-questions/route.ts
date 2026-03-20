@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
-import { getDueFacts, getDueCount, getUserWeakQuestions } from '@/lib/db/queries';
+import { getDueFacts, getDueCount, getWeakFactsFromSrs, canViewChildStats } from '@/lib/db/queries';
 
 export async function GET(req: NextRequest) {
   try {
@@ -10,12 +10,26 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    const userId = (session.user as any).id;
+    const currentUserId = (session.user as any).id;
+    const role = (session.user as any).role ?? 'child';
+    const requestedUserId = req.nextUrl.searchParams.get('userId');
+
+    let userId = currentUserId;
+    if (requestedUserId && requestedUserId !== currentUserId) {
+      if (role !== 'parent' && role !== 'admin') {
+        return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+      }
+      const allowed = await canViewChildStats(currentUserId, requestedUserId);
+      if (!allowed) {
+        return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+      }
+      userId = requestedUserId;
+    }
 
     const [dueQuestions, dueCount, weakQuestions] = await Promise.all([
       getDueFacts(userId),
       getDueCount(userId),
-      getUserWeakQuestions(userId, 30),
+      getWeakFactsFromSrs(userId, 30),
     ]);
 
     return NextResponse.json({
