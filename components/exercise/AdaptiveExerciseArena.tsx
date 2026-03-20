@@ -45,6 +45,7 @@ export default function AdaptiveExerciseArena({ config, dueQuestions, onExit }: 
   const generateNewQuestion = () => {
     const nextIndex = currentQuestionIndex + 1;
     if (nextIndex >= questions.length) {
+      setUserInput('');
       setSessionComplete(true);
       saveQuestionStats();
       return;
