@@ -1,6 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
-import { getDueFacts, getDueCount, getWeakFactsFromSrs, canViewChildStats } from '@/lib/db/queries';
+import {
+  getDueFacts,
+  getDueCount,
+  getWeakFactsFromSrs,
+  canViewChildStats,
+  getUserSupportedTables,
+  bootstrapSrsForUser,
+} from '@/lib/db/queries';
+
+// If fewer than this many facts are due today, pull in facts due within the next few days
+const MIN_SESSION_SIZE = 10;
+const LOOKAHEAD_DAYS = 2;
 
 export async function GET(req: NextRequest) {
   try {
@@ -26,16 +37,27 @@ export async function GET(req: NextRequest) {
       userId = requestedUserId;
     }
 
-    const [dueQuestions, dueCount, weakQuestions] = await Promise.all([
+    // Seed the SRS with all facts from the user's group tables (idempotent)
+    const supportedTables = await getUserSupportedTables(userId);
+    await bootstrapSrsForUser(userId, supportedTables);
+
+    // Fetch due facts and weak-area data in parallel
+    const [dueTodayFacts, dueCount, weakQuestions] = await Promise.all([
       getDueFacts(userId),
       getDueCount(userId),
       getWeakFactsFromSrs(userId, 30),
     ]);
 
+    // If today's queue is thin, pull in facts due within the next few days
+    const dueQuestions =
+      dueTodayFacts.length < MIN_SESSION_SIZE
+        ? await getDueFacts(userId, LOOKAHEAD_DAYS)
+        : dueTodayFacts;
+
     return NextResponse.json({
       dueQuestions,
-      dueCount,
-      hasEnoughData: dueCount > 0,
+      dueCount: dueQuestions.length,
+      hasEnoughData: dueQuestions.length > 0,
       weakQuestions,
     });
   } catch (error) {

@@ -363,12 +363,12 @@ export interface DueFact {
   operation: 'multiplication' | 'division';
 }
 
-export async function getDueFacts(userId: string): Promise<DueFact[]> {
+export async function getDueFacts(userId: string, lookaheadDays: number = 0): Promise<DueFact[]> {
   const result = await sql`
     SELECT num1, num2, operation
     FROM spaced_repetition_schedule
     WHERE user_id = ${userId}
-      AND next_review_date <= CURRENT_DATE
+      AND next_review_date <= CURRENT_DATE + ${lookaheadDays}
     ORDER BY next_review_date ASC
   `;
   return result.map((row: any) => ({
@@ -376,6 +376,96 @@ export async function getDueFacts(userId: string): Promise<DueFact[]> {
     num2: parseInt(row.num2),
     operation: row.operation,
   }));
+}
+
+/** Returns the supported_tables of the user's group, or [1..10] if no group. */
+export async function getUserSupportedTables(userId: string): Promise<number[]> {
+  const result = await sql`
+    SELECT g.supported_tables
+    FROM users u
+    JOIN groups g ON g.id = u.group_id
+    WHERE u.id = ${userId}
+  `;
+  if (result.length > 0) {
+    return (result[0] as any).supported_tables as number[];
+  }
+  return [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+}
+
+/**
+ * Idempotently seeds the SRS with every multiplication and division fact for the
+ * user's allowed tables. Facts already in the schedule are left untouched.
+ * New facts are spread over upcoming days (BOOTSTRAP_BATCH_PER_DAY per day)
+ * so the user always has a manageable queue.
+ * Returns the number of newly inserted facts.
+ */
+export async function bootstrapSrsForUser(userId: string, allowedTables: number[]): Promise<number> {
+  // Build every (num1, num2, operation) fact for these tables
+  type Fact = { num1: number; num2: number; operation: 'multiplication' | 'division' };
+  const allFacts: Fact[] = [];
+  for (const table of allowedTables) {
+    for (let multiplier = 1; multiplier <= 10; multiplier++) {
+      allFacts.push({ num1: multiplier, num2: table, operation: 'multiplication' });
+      allFacts.push({ num1: multiplier * table, num2: table, operation: 'division' });
+    }
+  }
+
+  // Find which facts are already in the schedule
+  const existing = await sql`
+    SELECT num1, num2, operation
+    FROM spaced_repetition_schedule
+    WHERE user_id = ${userId}
+  `;
+  const existingSet = new Set(
+    existing.map((r: any) => `${r.num1}:${r.num2}:${r.operation}`)
+  );
+
+  const newFacts = allFacts.filter(
+    (f) => !existingSet.has(`${f.num1}:${f.num2}:${f.operation}`)
+  );
+  if (newFacts.length === 0) return 0;
+
+  // Shuffle so the spread is random, not table-ordered
+  for (let i = newFacts.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [newFacts[i], newFacts[j]] = [newFacts[j], newFacts[i]];
+  }
+
+  // Spread across days: BOOTSTRAP_BATCH_PER_DAY facts per day starting from today
+  const BOOTSTRAP_BATCH_PER_DAY = 10;
+  const today = getTodayString();
+
+  const num1s: number[] = [];
+  const num2s: number[] = [];
+  const operations: string[] = [];
+  const dates: string[] = [];
+
+  for (let i = 0; i < newFacts.length; i++) {
+    const dayOffset = Math.floor(i / BOOTSTRAP_BATCH_PER_DAY);
+    const reviewDate = new Date(today + 'T12:00:00');
+    reviewDate.setDate(reviewDate.getDate() + dayOffset);
+
+    num1s.push(newFacts[i].num1);
+    num2s.push(newFacts[i].num2);
+    operations.push(newFacts[i].operation);
+    dates.push(toLocalDateString(reviewDate));
+  }
+
+  await sql`
+    INSERT INTO spaced_repetition_schedule
+      (user_id, num1, num2, operation, interval_days, next_review_date, repetitions)
+    SELECT
+      ${userId},
+      unnest(${num1s}::int[]),
+      unnest(${num2s}::int[]),
+      unnest(${operations}::text[]),
+      1,
+      unnest(${dates}::date[]),
+      0
+    ON CONFLICT (user_id, num1, num2, operation) DO NOTHING
+  `;
+
+  return newFacts.length;
 }
 
 export async function getDueCount(userId: string): Promise<number> {
