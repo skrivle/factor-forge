@@ -81,38 +81,27 @@ Same events that write to `question_stats` also drive SRS.
 
 ## 3. Slimme Oefening: 100% SRS
 
-- **Content:** Only “due today” (and overdue): `next_review_date <= today` for the user.
-- **Session:** Build N questions (e.g. 20) by sampling from due facts (with repetition if due count < N).
-- **Gate:** No “5 weak questions” requirement. New logic:
-  - If **due count > 0** → show “Start Oefensessie” as now.
-  - If **due count === 0** → show a friendly state: “Geen sommen vandaag – speel een spelletje om je oefenlijst op te bouwen!” with CTA to game (and still link to Slimme Oefening for explanation).
+- **Content:** “Due today” (and overdue): `next_review_date <= today`. When fewer than 10 facts are due today, the session is padded with facts due within the next 2 days so sessions are never frustratingly short.
+- **Session:** Up to 50 questions from due facts (cap: `SRS_SESSION_MAX = 50`). Each due fact appears exactly once per session.
+- **Gate:** No “5 weak questions” requirement. Logic:
+  - If **session has facts** → show “Start Oefensessie”.
+  - If **session is empty** → show: “Geen sommen vandaag – speel een spelletje om je oefenlijst op te bouwen!” with CTA to game.
 - **Learning needed:** `learningNeeded = dueCount > 0`. Hint on home and after game when `dueCount > 0` (no weak-count condition needed).
-
-Optional later: if due count is 0, we could offer “random practice from your tables” so the page never feels empty; for v1, “play a game to build your queue” is enough.
 
 ---
 
-## 4. Migration: question_stats → SRS
+## 4. Bootstrap: group tables → SRS
 
-**Goal:** Existing users don’t start from zero. One-time backfill from `question_stats` into `spaced_repetition_schedule`.
+**Goal:** Every user has a full SRS queue from day one, independent of how many games they’ve played.
 
-**Per (user_id, num1, num2, operation):**
+**Mechanism (`bootstrapSrsForUser`):** Called on every visit to the practice page (idempotent via `ON CONFLICT DO NOTHING`).
 
-1. Take all rows from `question_stats` for that fact, ordered by `created_at` desc.
-2. **Last response:**
-   - If **last was correct** and happened “recently” (e.g. within last 7 days): seed with `interval_days = 3` (or 7), `next_review_date = last_seen_date + interval_days`, `repetitions = 1`.
-   - If **last was correct** and longer ago: treat as due now → `interval_days = 1`, `next_review_date = today`, `repetitions = 0`.
-   - If **last was incorrect** (or we only have wrong/mixed history): `interval_days = 1`, `next_review_date = today`, `repetitions = 0`.
-3. If a fact has **never** been seen, no SRS row (SRS grows as they play).
+1. Generate every multiplication and division fact for the user’s group `supported_tables` (multipliers 1–10 × each table).
+2. Find which facts don’t yet have a row in `spaced_repetition_schedule` for this user.
+3. Shuffle the missing facts and assign `next_review_date` in batches of 10/day starting from today, so the first session isn’t overwhelming.
+4. Bulk-insert via `jsonb_array_elements` with `ON CONFLICT DO NOTHING` — existing SRS rows are never touched.
 
-**Implementation options:**
-
-- **Migration script** (e.g. npm script or one-off API): for each user, aggregate `question_stats` by (num1, num2, operation), compute last outcome and last date, then insert/update `spaced_repetition_schedule`. Run once after deploy.
-- **Lazy backfill:** first time we need “due” for a user, if SRS is empty for them, run the same logic and populate; then use SRS from then on. Simpler but slightly more logic in the “get due” path.
-
-**Edge cases:**
-
-- Same fact appears in both `question_stats` and already in SRS (e.g. after first game post-deploy): normal SRS update wins; migration only runs for users who had data before SRS existed.
+**Historical note:** An earlier approach (`drizzle/0008_backfill_srs_from_question_stats.sql`) backfilled SRS from `question_stats` for users who existed before SRS was introduced. The bootstrap replaces the need for any ongoing migration — new users are seeded automatically.
 
 ---
 
@@ -125,20 +114,18 @@ Optional later: if due count is 0, we could offer “random practice from your t
 
 ---
 
-## 6. Implementation Order
+## 6. Implementation Status
 
-1. **Database:** Add `spaced_repetition_schedule` (schema + migration).
-2. **SRS core:**  
-   - `updateSrsOnAnswer(userId, num1, num2, operation, isCorrect)`.  
-   - `getDueFacts(userId)`
-3. **Wire into saves:** After `saveQuestionStats` (game + practice), call `updateSrsOnAnswer` for each question.
-4. **Migration:** Backfill SRS from `question_stats` (script or lazy).
-5. **Practice API:** Replace weak-questions with due-only: e.g. `GET /api/practice/weak-questions` → returns `{ dueQuestions, dueCount, hasEnoughData: dueCount > 0 }` (or new endpoint and update practice page to use “due” wording).
-6. **Practice page + engine:**  
-   - Fetch due facts; build session from due only (new or adapted `generateAdaptiveQuestions` that only takes a list of due facts).  
-   - Gate: “Geen sommen vandaag” when due count === 0, with CTA to game.
-7. **Learning status API:** `GET /api/learning/status` with `dueCount`, `learningNeeded`.
-8. **UI:** Home hint when `learningNeeded`; game-over hint + Slimme Oefening button when `learningNeeded`.
+All steps completed ✅
+
+1. ✅ **Database:** `spaced_repetition_schedule` table + index.
+2. ✅ **SRS core:** `updateSrsOnAnswer`, `getDueFacts` (with optional lookahead), `getDueCount`.
+3. ✅ **Wire into saves:** Game and practice saves both call `updateSrsOnAnswer` per question.
+4. ✅ **Bootstrap:** `bootstrapSrsForUser` seeds all group-table facts on practice page load (replaced one-time `question_stats` migration for ongoing use).
+5. ✅ **Practice API:** `GET /api/practice/weak-questions` returns `{ dueQuestions, dueCount, hasEnoughData }`. Runs bootstrap, pads thin sessions with lookahead.
+6. ✅ **Practice page + engine:** `generateQuestionsFromDueFacts` builds session from due facts (cap 50); gate shows “Geen sommen vandaag” only when session is truly empty.
+7. ✅ **Learning status API:** `GET /api/learning/status` → `{ dueCount, learningNeeded }`.
+8. ✅ **UI:** Home and game-over hints when `learningNeeded`.
 
 ---
 
@@ -151,8 +138,24 @@ Optional later: if due count is 0, we could offer “random practice from your t
 
 ---
 
-## 8. Optional Later
+## 8. Cleanup (previous adaptive learning system)
+
+**Database:** No removal needed.
+
+- **`question_stats`** – Kept for history/analytics; no longer used for weak-areas display (weak now comes from SRS).
+- **Weak from SRS:** `getWeakFactsFromSrs(userId)` returns facts with `interval_days <= 4`; used by the API and WeakAreasChart (single source).
+
+**Code removed:**
+
+- **`generateAdaptiveQuestions()`** and **`WeakQuestionData`** in `lib/game/engine.ts` – Removed. Practice content is now built only from due facts via `generateQuestionsFromDueFacts()`.
+
+**Also removed (single source for weak):**
+
+- **`getUserWeakQuestions()`** and **`WeakQuestion`** – Replaced by **`getWeakFactsFromSrs()`**; WeakAreasChart now shows strength from SRS interval.
+
+---
+
+## 9. Optional Later
 
 - “Facts mastered” badge (e.g. facts with interval ≥ 30 days).
-- Parent dashboard: due count, SRS mastery.
-- If due count is 0: optional “random practice” so the practice page always has something to do.
+- Parent dashboard: due count, SRS mastery per child.
