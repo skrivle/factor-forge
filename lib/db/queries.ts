@@ -435,33 +435,33 @@ export async function bootstrapSrsForUser(userId: string, allowedTables: number[
   const BOOTSTRAP_BATCH_PER_DAY = 10;
   const today = getTodayString();
 
-  const num1s: number[] = [];
-  const num2s: number[] = [];
-  const operations: string[] = [];
-  const dates: string[] = [];
-
+  // Build rows as a JSON array — a plain string parameter that every SQL client handles
+  const rows: { num1: number; num2: number; operation: string; review_date: string }[] = [];
   for (let i = 0; i < newFacts.length; i++) {
     const dayOffset = Math.floor(i / BOOTSTRAP_BATCH_PER_DAY);
     const reviewDate = new Date(today + 'T12:00:00');
     reviewDate.setDate(reviewDate.getDate() + dayOffset);
-
-    num1s.push(newFacts[i].num1);
-    num2s.push(newFacts[i].num2);
-    operations.push(newFacts[i].operation);
-    dates.push(toLocalDateString(reviewDate));
+    rows.push({
+      num1: newFacts[i].num1,
+      num2: newFacts[i].num2,
+      operation: newFacts[i].operation,
+      review_date: toLocalDateString(reviewDate),
+    });
   }
 
+  const rowsJson = JSON.stringify(rows);
   await sql`
     INSERT INTO spaced_repetition_schedule
       (user_id, num1, num2, operation, interval_days, next_review_date, repetitions)
     SELECT
       ${userId},
-      unnest(${num1s}::int[]),
-      unnest(${num2s}::int[]),
-      unnest(${operations}::text[]),
+      (elem->>'num1')::int,
+      (elem->>'num2')::int,
+      elem->>'operation',
       1,
-      unnest(${dates}::date[]),
+      (elem->>'review_date')::date,
       0
+    FROM jsonb_array_elements(${rowsJson}::jsonb) AS elem
     ON CONFLICT (user_id, num1, num2, operation) DO NOTHING
   `;
 

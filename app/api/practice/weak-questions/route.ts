@@ -37,9 +37,15 @@ export async function GET(req: NextRequest) {
       userId = requestedUserId;
     }
 
-    // Seed the SRS with all facts from the user's group tables (idempotent)
-    const supportedTables = await getUserSupportedTables(userId);
-    await bootstrapSrsForUser(userId, supportedTables);
+    // Seed the SRS with all facts from the user's group tables (idempotent).
+    // Failures here must never break the page — the user's existing due facts
+    // should always be returned regardless.
+    try {
+      const supportedTables = await getUserSupportedTables(userId);
+      await bootstrapSrsForUser(userId, supportedTables);
+    } catch (bootstrapError) {
+      console.error('SRS bootstrap failed (non-fatal):', bootstrapError);
+    }
 
     // Fetch due facts and weak-area data in parallel
     const [dueTodayFacts, dueCount, weakQuestions] = await Promise.all([
