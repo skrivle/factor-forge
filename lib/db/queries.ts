@@ -368,7 +368,7 @@ export async function getDueFacts(userId: string, lookaheadDays: number = 0): Pr
     SELECT num1, num2, operation
     FROM spaced_repetition_schedule
     WHERE user_id = ${userId}
-      AND next_review_date <= CURRENT_DATE + ${lookaheadDays}
+      AND next_review_date <= CURRENT_DATE + ${lookaheadDays}::int
     ORDER BY next_review_date ASC
   `;
   return result.map((row: any) => ({
