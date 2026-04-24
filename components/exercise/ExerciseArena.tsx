@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 
 type OperationType = 'multiplication' | 'division' | 'both';
+type TableSelection = number | 'all';
 
 interface Question {
   num1: number;
@@ -17,7 +18,8 @@ interface Question {
 }
 
 interface ExerciseArenaProps {
-  selectedTable: number;
+  selectedTable: TableSelection;
+  availableTables: number[];
   operationType: OperationType;
   onExit: () => void;
   onAnswerUpdate: (isCorrect: boolean) => void;
@@ -27,19 +29,30 @@ interface ExerciseArenaProps {
   };
 }
 
-function generateExerciseQuestion(table: number, operationType: OperationType): Question {
+function pickTable(selectedTable: TableSelection, availableTables: number[]): number {
+  if (selectedTable === 'all') {
+    const pool = availableTables.length > 0 ? availableTables : [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+    return pool[Math.floor(Math.random() * pool.length)];
+  }
+  return selectedTable;
+}
+
+function generateExerciseQuestion(
+  selectedTable: TableSelection,
+  availableTables: number[],
+  operationType: OperationType
+): Question {
+  const table = pickTable(selectedTable, availableTables);
   const num1 = Math.floor(Math.random() * 10) + 1;
-  
-  // Determine which operation to use
+
   let operation: 'multiplication' | 'division';
   if (operationType === 'both') {
     operation = Math.random() < 0.5 ? 'multiplication' : 'division';
   } else {
     operation = operationType;
   }
-  
+
   if (operation === 'division') {
-    // For division: result ÷ table = multiplier
     const result = num1 * table;
     return {
       num1: result,
@@ -48,7 +61,6 @@ function generateExerciseQuestion(table: number, operationType: OperationType): 
       operation: 'division',
     };
   } else {
-    // For multiplication: multiplier × table = result
     return {
       num1,
       num2: table,
@@ -58,8 +70,8 @@ function generateExerciseQuestion(table: number, operationType: OperationType): 
   }
 }
 
-export default function ExerciseArena({ selectedTable, operationType, onExit, onAnswerUpdate, stats }: ExerciseArenaProps) {
-  const [currentQuestion, setCurrentQuestion] = useState<Question>(() => generateExerciseQuestion(selectedTable, operationType));
+export default function ExerciseArena({ selectedTable, availableTables, operationType, onExit, onAnswerUpdate, stats }: ExerciseArenaProps) {
+  const [currentQuestion, setCurrentQuestion] = useState<Question>(() => generateExerciseQuestion(selectedTable, availableTables, operationType));
   const [userInput, setUserInput] = useState('');
   const [showFeedback, setShowFeedback] = useState<'correct' | 'incorrect' | null>(null);
   const [isProcessingAnswer, setIsProcessingAnswer] = useState(false);
@@ -76,7 +88,7 @@ export default function ExerciseArena({ selectedTable, operationType, onExit, on
   };
 
   const generateNewQuestion = () => {
-    setCurrentQuestion(generateExerciseQuestion(selectedTable, operationType));
+    setCurrentQuestion(generateExerciseQuestion(selectedTable, availableTables, operationType));
     setUserInput('');
   };
 
@@ -226,7 +238,9 @@ export default function ExerciseArena({ selectedTable, operationType, onExit, on
             <div className="flex gap-4">
               <div>
                 <div className="text-xs text-gray-400">Tafel</div>
-                <div className="text-xl font-bold text-purple-400">{selectedTable}</div>
+                <div className="text-xl font-bold text-purple-400">
+                  {selectedTable === 'all' ? 'Alle' : selectedTable}
+                </div>
               </div>
               <div>
                 <div className="text-xs text-gray-400">Type</div>
@@ -287,7 +301,9 @@ export default function ExerciseArena({ selectedTable, operationType, onExit, on
             <CardContent className="p-4 sm:p-8">
               <div className="text-center">
                 <div className="text-xs sm:text-sm text-gray-400 mb-1 sm:mb-2">
-                  Oefen Tafel van {selectedTable} - {operationLabel}
+                  {selectedTable === 'all'
+                    ? `Oefen Alle Tafels - ${operationLabel}`
+                    : `Oefen Tafel van ${selectedTable} - ${operationLabel}`}
                 </div>
                 <AnimatePresence mode="wait">
                   <motion.div

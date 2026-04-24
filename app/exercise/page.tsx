@@ -9,13 +9,14 @@ import { motion } from 'framer-motion';
 import ExerciseArena from '@/components/exercise/ExerciseArena';
 
 type OperationType = 'multiplication' | 'division' | 'both';
+type TableSelection = number | 'all';
 
 export default function ExercisePage() {
   const { data: session } = useSession();
   const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [availableTables, setAvailableTables] = useState<number[]>([1,2,3,4,5,6,7,8,9,10]);
-  const [selectedTable, setSelectedTable] = useState<number | null>(null);
+  const [selectedTable, setSelectedTable] = useState<TableSelection | null>(null);
   const [selectedOperation, setSelectedOperation] = useState<OperationType>('both');
   const [exerciseStarted, setExerciseStarted] = useState(false);
   const [stats, setStats] = useState<{
@@ -71,10 +72,11 @@ export default function ExercisePage() {
     }));
   };
 
-  if (exerciseStarted && selectedTable) {
+  if (exerciseStarted && selectedTable !== null) {
     return (
       <ExerciseArena
         selectedTable={selectedTable}
+        availableTables={availableTables}
         operationType={selectedOperation}
         onExit={handleExit}
         onAnswerUpdate={handleAnswerUpdate}
@@ -149,14 +151,14 @@ export default function ExercisePage() {
               </div>
             </div>
 
-            {selectedTable && (
+            {selectedTable !== null && (
               <motion.div
                 initial={{ scale: 0.9, opacity: 0 }}
                 animate={{ scale: 1, opacity: 1 }}
                 className="bg-green-500/20 border-2 border-green-500/50 rounded-lg p-4 text-center"
               >
                 <div className="text-white font-bold text-xl mb-2">
-                  Tafel van {selectedTable} - {
+                  {selectedTable === 'all' ? 'Alle tafels' : `Tafel van ${selectedTable}`} - {
                     selectedOperation === 'multiplication' ? 'Vermenigvuldiging' :
                     selectedOperation === 'division' ? 'Deling' :
                     'Beide'
@@ -173,6 +175,17 @@ export default function ExercisePage() {
 
             <div className="space-y-3">
               <h3 className="text-white font-bold text-center">Selecteer een Tafel</h3>
+              <Button
+                onClick={() => setSelectedTable('all')}
+                variant={selectedTable === 'all' ? 'default' : 'outline'}
+                className={`w-full h-14 text-lg font-bold transition-all ${
+                  selectedTable === 'all'
+                    ? 'bg-gradient-to-r from-purple-600 to-pink-600 text-white border-purple-400'
+                    : 'border-purple-500/50 text-white hover:bg-purple-500/20 hover:border-purple-400'
+                }`}
+              >
+                🎯 Alle tafels ({availableTables.join(', ')})
+              </Button>
               <div className="grid grid-cols-5 gap-2">
                 {availableTables.map((table) => (
                   <Button
